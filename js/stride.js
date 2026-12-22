@@ -119,6 +119,25 @@ export function schedule(code, now) {
 export const cachedSchedule = code => load(`day:${code}`);
 
 const rideMemo = new Map();
+
+// Путь каждой линии: по нему линии собираются в группы, в том числе без сети.
+let paths = null;
+const allPaths = () => paths ??= new Map(load('paths', []));
+/** Остановки линии по порядку: { code, lat, lon }. */
+export const linePath = ref => (allPaths().get(ref) ?? []).map(([code, lat, lon]) => ({ code, lat, lon }));
+function rememberPaths(departures) {
+  const known = allPaths();
+  let changed = false;
+  for (const d of departures) {
+    const stops = rideMemo.get(d.ride);
+    if (!stops || known.get(d.ref)?.length === stops.length) continue;
+    known.delete(d.ref);
+    known.set(d.ref, stops.map(s => [s.code, +s.lat.toFixed(4), +s.lon.toFixed(4)]));
+    changed = true;
+  }
+  while (known.size > 150) known.delete(known.keys().next().value);
+  if (changed) save('paths', [...known]);
+}
 /** Все остановки рейсов; время рейсов прошлой недели сдвинуто на сегодня. departures нужны, чтобы ограничить окно времени (API требует его). */
 export async function rideStops(departures) {
   const missing = departures.filter(d => !rideMemo.has(d.ride));
@@ -137,6 +156,7 @@ export async function rideStops(departures) {
     });
     for (const [id, stops] of toRides(rows)) rideMemo.set(id, stops.map(s => ({ ...s, at: s.at + shift })));
   }));
+  rememberPaths(departures);
   return rideMemo;
 }
 

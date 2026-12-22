@@ -1,5 +1,5 @@
 // Оболочка приложения работает без сети. Данные Stride кэширует само приложение (js/stride.js).
-const CACHE = 'shell-2';
+const CACHE = 'shell-3';
 const SHELL = ['./', 'style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png',
   'vendor/leaflet.css', 'vendor/leaflet.js', 'js/app.js', 'js/core.js', 'js/live.js', 'js/store.js', 'js/stride.js'];
 

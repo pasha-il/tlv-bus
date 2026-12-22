@@ -126,3 +126,35 @@ test('сдвиг на неделю учитывает перевод часов'
   assert.equal(C.weekShift(T0), 7 * day);
   assert.equal(C.weekShift(Date.parse('2026-03-29T09:00:00Z')), 7 * day - 60 * C.MIN); // летнее время с 27.03.2026
 });
+
+const line = (ref, east, stops = [0, 1, 2, 3, 4]) => stops.map(i => ({ code: ref * 100 + i, lat: 32 + i * 0.005, lon: 34.8 + east / 94_300 }));
+const dep = (ref, name, stop, m) => ({ ref, line: name, stop, eta: T0 + m * C.MIN });
+
+test('соседние остановки одного места, встречная улица дальше 150 м не входит', () => {
+  const s = (code, m) => ({ code, lat: 32 + m / 111_195, lon: 34.8 });
+  assert.deepEqual(C.hub(s(1, 0), [s(1, 0), s(4, 300), s(3, 120), s(2, 40)]).map(x => x.code), [1, 2, 3]);
+});
+
+test('рейс через две остановки одного места показан один раз, на ближайшей', () => {
+  const d = [{ ride: 1, stop: 20, at: 5 }, { ride: 1, stop: 10, at: 7 }, { ride: 2, stop: 20, at: 6 }];
+  assert.deepEqual(C.onePerRide(d, [10, 20]).map(x => [x.ride, x.stop]), [[2, 20], [1, 10]]);
+});
+
+test('линии с одним путём собираются в группу, встречная и чужая — нет', () => {
+  const paths = { 1: line(1, 0), 2: line(2, 60), 3: line(3, 900), 4: line(4, 0, [-1, -2, -3, -4]) };
+  const groups = C.groupLines([dep(2, '72', 21, 3), dep(1, '25', 11, 5), dep(3, '9', 31, 4), dep(4, '25', 41, 1), dep(1, '25', 11, 9)], d => paths[d.ref], { limit: 8 });
+  assert.deepEqual(groups.map(g => [g.lines, g.items.length]), [[['25'], 1], [['25', '72'], 3], [['9'], 1]]);
+  assert.equal(groups[1].until.code, 104);
+  assert.equal(groups[1].items[0].line, '72');
+});
+
+test('без данных о пути линии не объединяются', () => {
+  assert.equal(C.groupLines([dep(1, '1', 1, 1), dep(2, '2', 1, 2)], () => []).length, 2);
+});
+
+test('поездки объединяются только с близкой остановкой выхода и временем в пути', () => {
+  const p = (lat, ride) => ({ leg: { from: { lat: 32, lon: 34.8 }, to: { lat, lon: 34.8 }, ride: ride * C.MIN } });
+  assert.ok(C.sameTrip(p(32.02, 16), p(32.0208, 20)));
+  assert.ok(!C.sameTrip(p(32.02, 16), p(32.02, 30)));
+  assert.ok(!C.sameTrip(p(32.02, 16), p(32.03, 16)));
+});

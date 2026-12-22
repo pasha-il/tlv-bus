@@ -202,3 +202,67 @@ export function plural(n, one, few, many) {
   if (d === 1 && h !== 11) return one;
   return d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many;
 }
+
+// ---------- остановки «в одном месте» и линии «едут так же» ----------
+
+export const HUB_RADIUS = 150;
+const SAME_STOP = 120;
+
+/** Все остановки вокруг выбранной, ближние первыми. Сама она всегда первая. */
+export function hub(stop, all, radius = HUB_RADIUS, max = 8) {
+  const near = all.filter(s => s.code !== stop.code && distance(s, stop) <= radius)
+    .sort((a, b) => distance(a, stop) - distance(b, stop));
+  return [stop, ...near].slice(0, max);
+}
+
+/** Рейс, который останавливается на нескольких остановках узла, оставляем на ближайшей к выбранной. */
+export function onePerRide(departures, codes) {
+  const best = new Map();
+  for (const d of departures) {
+    const old = best.get(d.ride);
+    if (!old || codes.indexOf(d.stop) < codes.indexOf(old.stop)) best.set(d.ride, d);
+  }
+  return [...best.values()].sort((a, b) => a.at - b.at);
+}
+
+const meets = (stop, path) => path.some(p => distance(stop, p) <= SAME_STOP);
+const overlap = (p, q) => p.filter(s => meets(s, q)).length / p.length;
+
+/** Едут так же: не меньше трёх четвертей остановок одной линии рядом с остановками другой, и наоборот. */
+export function sameWay(p, q, first = Infinity) {
+  if (!p.length || !q.length) return false;
+  const n = Math.min(first, p.length, q.length), whole = first === Infinity;
+  const a = whole ? p : p.slice(0, n), b = whole ? q : q.slice(0, n);
+  return Math.min(overlap(a, whole ? q : q.slice(0, n + 3)), overlap(b, whole ? p : p.slice(0, n + 3))) >= 0.75;
+}
+
+/**
+ * Делит отправления на группы взаимозаменяемых линий. pathOf(d) — остановки после посадки
+ * (для поездки — до выхода), limit — сколько из них сравнивать. Линия без пути остаётся сама по себе.
+ * В группе: items по времени, lines по порядку, until — последняя общая остановка.
+ */
+export function groupLines(items, pathOf, { limit = Infinity, fits = () => true } = {}) {
+  const lines = new Map();
+  for (const d of items) {
+    const key = `${d.ref}@${d.stop}`;
+    if (!lines.has(key)) lines.set(key, { path: pathOf(d) ?? [], sample: d, items: [] });
+    lines.get(key).items.push(d);
+  }
+  // Порядок по номеру линии, а не по времени: иначе группы менялись бы при каждом обновлении.
+  const order = [...lines.values()].sort((a, b) => a.sample.line.localeCompare(b.sample.line, 'en', { numeric: true }) || a.sample.ref - b.sample.ref || a.sample.stop - b.sample.stop);
+  const groups = [];
+  for (const line of order) {
+    const group = groups.find(g => g.every(o => sameWay(o.path, line.path, limit) && fits(o.sample, line.sample)));
+    if (group) group.push(line); else groups.push([line]);
+  }
+  return groups.map(g => {
+    const all = g.flatMap(l => l.items).sort((a, b) => a.eta - b.eta);
+    const [seed, ...rest] = g;
+    const until = rest.length ? seed.path.findLast(s => rest.every(l => meets(s, l.path))) ?? null : null;
+    return { key: g.map(l => `${l.sample.ref}@${l.sample.stop}`).join('+'), items: all, lines: [...new Set(g.map(l => l.sample.line))], until };
+  }).sort((a, b) => a.items[0].eta - b.items[0].eta);
+}
+
+/** Две поездки взаимозаменяемы, если выходить там же и время в пути близкое. */
+export const sameTrip = (a, b) => distance(a.leg.to, b.leg.to) <= HUB_RADIUS && distance(a.leg.from, b.leg.from) <= 2 * HUB_RADIUS
+  && Math.abs(a.leg.ride - b.leg.ride) <= 6 * MIN;

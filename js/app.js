@@ -18,6 +18,7 @@ const state = {
   here: null,
   useLocation: load('useLocation', false),
   from: 'here', to: '',
+  open: new Set(),              // развёрнутые группы
   shown: new Map(),             // что сейчас на экране: ключ → отправление
 };
 
@@ -46,8 +47,8 @@ const planNote = d => `${plan(d).replace(/^./, c => c.toUpperCase())}.${d.shift 
 function status(d, liveFailed) {
   if (d.live) {
     const { away } = d.live;
-    const where = away === 0 ? 'у остановки' : `в ${away} ${plural(away, 'остановке', 'остановках', 'остановках')} отсюда`;
-    return `<span class="sub live">${ago(d.live.at)} был ${where}</span>`;
+    const where = away === 0 ? 'у остановки' : `в ${away} ${plural(away, 'остановке', 'остановках', 'остановках')}`;
+    return `<span class="sub live">${ago(d.live.at)}: ${where}</span>`;
   }
   const why = liveFailed || d.start == null ? '' : d.start > Date.now() ? ', ещё не выехал' : ', GPS нет';
   return `<span class="sub">${plan(d)}${why}</span>`;
@@ -63,20 +64,52 @@ function minutes(d) {
 function row(d, liveFailed) {
   const key = `${d.ride}-${d.stop}-${d.seq}`;
   state.shown.set(key, d);
+  const at = !d.leg && d.hub ? `<span class="sub">остановка ${d.stop}</span>` : '';
   const trip = d.leg && `<span class="sub">выйти в ${clock(d.leave)}, на месте в ${clock(d.arrive)}</span>`;
   const where = d.leg ? he(d.leg.from.name) : he(d.to);
   return `<button class="row" data-ride="${key}">
     <span class="plate ${d.line.length > 3 ? 'long' : ''}">${esc(d.line)}</span>
-    <span><span class="where" dir="rtl">${where}</span>${status(d, liveFailed)}${trip || ''}</span>
-    ${minutes(d)}</button>`;
+    <span><span class="where" dir="rtl">${where}</span>${status(d, liveFailed)}</span>
+    ${minutes(d)}${trip || at ? `<span class="more">${trip || ''}${at}</span>` : ''}</button>`;
 }
 
-const rows = (items, failed, empty) => `<div class="list">${items.length
-  ? items.map(d => row(d, failed)).join('') : `<p class="empty">${empty}</p>`}</div>`;
+const nameOf = code => stride.cachedStops().find(s => s.code === code)?.name;
+const later = d => { const m = Math.floor((d.eta - Date.now()) / MIN); return `${d.live ? '≈' : ''}${Math.max(0, m)}`; };
+
+/** Группа взаимозаменяемых линий: ближайший автобус крупно, остальные строкой, все — по нажатию. */
+function groupRow(g, box, failed) {
+  const [d, ...rest] = g.items;
+  if (!rest.length) return row(d, failed);
+  const id = `${box}|${g.key}`, open = state.open.has(id);
+  const common = g.until && nameOf(g.until.code);
+  const title = d.leg ? he(d.leg.from.name) : he(common ?? d.to);
+  // Одна линия — просто минуты; разные — с номером у каждой.
+  const several = g.lines.length > 1, coming = rest.slice(0, several ? 4 : 5);
+  const next = several
+    ? coming.map(x => `<span class="next"><b>${esc(x.line)}</b> через ${later(x)}</span>`).join('')
+    : `через ${coming.map(later).join(', ')} мин`;
+  const others = several ? `<span class="minis">${g.lines.map(l => `<span class="mini">${esc(l)}</span>`).join('')}</span>` : '';
+  const trip = d.leg ? `<span class="sub">выйти в ${clock(d.leave)}, на месте в ${clock(d.arrive)}</span>` : d.hub ? `<span class="sub">остановка ${d.stop}</span>` : '';
+  return `<button class="row" data-group="${esc(id)}" aria-expanded="${open}">
+    <span class="plate ${d.line.length > 3 ? 'long' : ''}">${esc(d.line)}</span>
+    <span><span class="where" dir="rtl">${title}</span>${status(d, failed)}</span>
+    ${minutes(d)}<span class="more">${others}${trip}<span class="sub">потом ${next}</span></span></button><div class="inner" ${open ? '' : 'hidden'}>${g.items.slice(0, 12).map(x => row(x, failed)).join('')}</div>`;
+}
+
+const rows = (items, failed, empty) => `<div class="list">${items.length ? items.join('') : `<p class="empty">${empty}</p>`}</div>`;
+
+/** Ближайшие полтора часа; ночью, когда их нет, — просто следующие пять. */
+const window90 = (items, now) => { const soon = items.filter(d => d.eta < now + 90 * MIN); return soon.length ? soon : items.slice(0, 5); };
+
+function groupList(groups, box, failed, empty) {
+  const all = state.open.has(`${box}|all`), few = all ? groups : groups.slice(0, 6);
+  return rows(few.map(g => groupRow(g, box, failed)), failed, empty)
+    + (groups.length > 6 ? `<button class="btn flat" data-group="${box}|all">${all ? 'Свернуть' : `Показать ещё ${groups.length - 6}`}</button>` : '');
+}
 
 /** Дополняет отправления остановками рейса и GPS; без сети возвращает чистое расписание. */
 async function track(departures, now) {
-  const soon = departures.filter(d => d.at > now - 25 * MIN && d.at < now + 45 * MIN).slice(0, 36);
+  const soon = departures.filter(d => d.at > now - 25 * MIN && d.at < now + 45 * MIN).slice(0, 72);
   try {
     const rides = await stride.rideStops(soon);
     const started = soon.filter(d => rides.get(d.ride)?.[0].at <= now);
@@ -113,19 +146,37 @@ function painter(box, draw) {
 
 const failure = (box, text) => { if (box.isConnected && !$('.row', box)) box.innerHTML = rows([], true, `${text} Проверь связь и нажми «Обновить».`); };
 
+/** Загружает расписание нескольких остановок: сначала быстрое, потом полное. */
+async function loadDays(codes, run, isCurrent = () => true) {
+  const days = codes.map(c => stride.schedule(c, Date.now()));
+  const first = await Promise.all(days.map(d => d.today));
+  if (!isCurrent()) return;
+  let shown = first.every(usable) ? run(first) : null;
+  const full = await Promise.all(days.map(d => d.full));
+  if (isCurrent() && full.some((s, i) => s !== first[i])) shown = run(full);
+  await shown;
+}
+const noteOf = boards => boards.find(s => s.stale) ?? boards.find(s => s.pending) ?? boards.find(s => s.partial) ?? boards.toSorted((x, y) => x.at - y.at)[0];
+
+/** Остановки одного места. Пока человек не выбрал сам — все в 150 метрах. */
+const hubCodes = stop => stop.hub ?? core.hub(stop, stride.cachedStops()).map(s => s.code);
+
 async function fillStop(box, stop) {
   let current = [];
-  const paint = painter(box, (t, now) => rows(
-    core.board(recent(current, now).slice(0, 60), t?.rides ?? new Map(), t?.positions ?? new Map(), now),
-    !t || t.failed, 'В ближайшие часы автобусов нет.'));
-  const run = saved => { current = saved.items; return paint(saved, saved.items); };
+  const codes = hubCodes(stop), id = `s${stop.code}`;
+  const paint = painter(box, (t, now) => {
+    const items = window90(core.board(recent(current, now), t?.rides ?? new Map(), t?.positions ?? new Map(), now, 300), now).map(d => ({ ...d, hub: codes.length > 1 }));
+    const groups = core.groupLines(items, d => {
+      const path = stride.linePath(d.ref), at = path.findIndex(s => s.code === d.stop);
+      return at < 0 ? [] : path.slice(at + 1);
+    }, { limit: 8 });
+    return groupList(groups, id, !t || t.failed, 'В ближайшие часы автобусов нет.');
+  });
   try {
-    const day = stride.schedule(stop.code, Date.now());
-    const first = await day.today;
-    let shown = usable(first) ? run(first) : null;
-    const full = await day.full;
-    if (full !== first) shown = run(full);
-    await shown;
+    await loadDays(codes, boards => {
+      current = core.onePerRide(boards.flatMap(s => s.items), codes);
+      return paint(noteOf(boards), current);
+    });
   } catch { failure(box, 'Не удалось загрузить расписание.'); }
 }
 
@@ -133,34 +184,31 @@ async function fillTrips(box, a, b) {
   // Если я рядом с началом, пеший путь считаем от меня.
   const origin = state.here && core.distance(state.here, a) < 1500 ? state.here : a;
   let current = [], legs = [];
-  const paint = painter(box, (t, now) => rows(
-    core.trips(core.board(current.filter(d => d.at > now - 25 * MIN && d.at < now + 6 * 60 * MIN),
-      t?.rides ?? new Map(), t?.positions ?? new Map(), now, 200), legs, origin, b, now),
-    !t || t.failed, legs.length ? 'В ближайшие часы прямых автобусов нет.'
-      : 'Прямых автобусов сейчас нет. Маршрут с пересадкой открой в картах на вкладке «Маршрут».'));
-  const run = (nextLegs, boards) => {
-    legs = nextLegs;
-    const wanted = new Set(legs.map(l => `${l.ref}@${l.from.code}`));
-    current = boards.flatMap(s => s.items).filter(d => wanted.has(`${d.ref}@${d.stop}`)).sort((x, y) => x.at - y.at);
-    const note = boards.find(s => s.stale) ?? boards.find(s => s.pending) ?? boards.find(s => s.partial) ?? boards.toSorted((x, y) => x.at - y.at)[0];
-    return paint(note, current);
-  };
+  const paint = painter(box, (t, now) => {
+    const items = window90(core.trips(core.board(current.filter(d => d.at > now - 25 * MIN && d.at < now + 6 * 60 * MIN),
+      t?.rides ?? new Map(), t?.positions ?? new Map(), now, 300), legs, origin, b, now, 100), now);
+    const groups = core.groupLines(items, d => {
+      const path = stride.linePath(d.ref), from = path.findIndex(s => s.code === d.stop);
+      return path.slice(from + 1, path.findIndex((s, i) => i > from && s.code === d.leg.to.code) + 1);
+    }, { fits: core.sameTrip });
+    return groupList(groups, 'trip', !t || t.failed, legs.length ? 'В ближайшие часы прямых автобусов нет.'
+      : 'Прямых автобусов сейчас нет. Маршрут с пересадкой открой в картах на вкладке «Маршрут».');
+  });
   let version = 0;
-  const go = async nextLegs => {
+  const go = nextLegs => {
     const mine = ++version;
-    const days = [...new Set(nextLegs.map(l => l.from.code))].map(c => stride.schedule(c, Date.now()));
-    const first = await Promise.all(days.map(d => d.today));
-    if (mine !== version) return;
-    let shown = first.every(usable) ? run(nextLegs, first) : null;
-    const full = await Promise.all(days.map(d => d.full));
-    if (mine === version && full.some((s, i) => s !== first[i])) shown = run(nextLegs, full);
-    await shown;
+    return loadDays([...new Set(nextLegs.map(l => l.from.code))], boards => {
+      legs = nextLegs;
+      const wanted = new Set(legs.map(l => `${l.ref}@${l.from.code}`));
+      current = boards.flatMap(s => s.items).filter(d => wanted.has(`${d.ref}@${d.stop}`)).sort((x, y) => x.at - y.at);
+      return paint(noteOf(boards), current);
+    }, () => mine === version);
   };
   const known = stride.cachedLegs(a, b);
   if (!known && !box.dataset.ready) box.innerHTML = '<div class="list"><p class="empty">Ищу прямые линии. В первый раз это занимает до минуты.</p></div>';
   try {
     let early = known, drawn = null;
-    const start = l => { early = l; drawn = go(l); drawn.catch(() => {}); };
+    const start = l => { early = l; drawn = l.length ? go(l) : (legs = l, current = [], paint(null, [])); drawn.catch(() => {}); };
     if (known?.length) start(known);
     const found = await stride.directLegs(a, b, Date.now(), start)
       .catch(error => { if (early) return early; throw error; });
@@ -173,6 +221,8 @@ async function fillTrips(box, a, b) {
 
 const loading = '<div class="list"><p class="empty">Загружаю…</p></div>';
 let fills = [];
+
+const hubLabel = s => { const n = hubCodes(s).length - 1; return `остановка ${s.code}${n ? ` и ещё ${n} рядом` : ''}`; };
 
 function screenNow() {
   const home = place('home'), work = place('work');
@@ -189,7 +239,7 @@ function screenNow() {
       <div class="btns">${home ? '' : '<button class="btn main" data-add="home">Указать дом</button>'}${work ? '' : '<button class="btn main" data-add="work">Указать работу</button>'}</div>`;
   }
   for (const s of state.stops) {
-    html += `<section><h2>${he(s.name)}<small>остановка ${s.code}</small></h2><div data-stop="${s.code}">${loading}</div></section>`;
+    html += `<section><h2>${he(s.name)}<small>${hubLabel(s)}</small></h2><div data-stop="${s.code}">${loading}</div></section>`;
     fills.push(() => fillStop($(`[data-stop="${s.code}"]`), s));
   }
   if (!state.stops.length) html += '<div class="btns"><button class="btn" data-act="add-stop">Добавить остановку</button></div>';
@@ -232,12 +282,12 @@ function screenPlaces() {
       || '<p class="empty">Пока пусто.</p>'}</div>
     <div class="btns">${Object.entries(KINDS).filter(([k]) => !['home', 'work'].includes(k) || !place(k))
       .map(([k, name]) => `<button class="btn" data-add="${k}">${name}</button>`).join('')}</div>
-    <h2>Остановки</h2><div class="list">${state.stops.map(s => `<div class="item"><span>${he(s.name)}<span class="sub">${s.code}</span></span>
+    <h2>Остановки</h2><div class="list">${state.stops.map(s => `<div class="item"><button data-hub="${s.code}">${he(s.name)}<span class="sub">${hubLabel(s)}</span></button>
       <button class="btn flat" data-unstar="${s.code}" aria-label="Удалить остановку ${s.code}">Удалить</button></div>`).join('')
       || '<p class="empty">Пока пусто.</p>'}</div>
     <div class="btns"><button class="btn main" data-act="add-stop">Добавить остановку</button></div>
     <h2>Геопозиция</h2><label class="item list"><span>Выбирать «домой» или «на работу» по моему месту</span>
-      <input type="checkbox" id="useLocation" ${state.useLocation ? 'checked' : ''} style="width:24px;height:24px;margin:10px"></label>
+      <input type="checkbox" id="useLocation" ${state.useLocation ? 'checked' : ''} class="tick"></label>
     <p class="dim">Данные: Open Bus Stride («Хасадна») и минтранс Израиля. Места хранятся только в этом телефоне.</p>`;
 }
 
@@ -376,6 +426,38 @@ function addStop() {
   };
 }
 
+/** Какие остановки считать одним местом. */
+async function editHub(stop) {
+  openSheet(he(stop.name), `<p class="dim">Отметь остановки, которые для тебя одно место. Их автобусы будут в одном списке.</p>
+    <div class="map" style="height:34dvh"><div id="map"></div></div><div id="hubs"><p class="dim">Загружаю остановки…</p></div>
+    <div class="btns"><button class="btn main" id="hsave" disabled>Сохранить</button></div>`);
+  const m = makeMap(stop, 17);
+  await stride.loadStops(Date.now()).catch(() => {});
+  if (map !== m) return;
+  const near = core.hub(stop, stride.cachedStops(), 350, 20), chosen = new Set(hubCodes(stop));
+  const marks = new Map(near.map(s => [s.code, L.circleMarker([s.lat, s.lon], { radius: 10, weight: 3, color: '#14201d', fillOpacity: 1 }).bindTooltip(String(s.code)).addTo(m)]));
+  const color = () => marks.forEach((mark, code) => mark.setStyle({ fillColor: chosen.has(code) ? '#ffd84a' : '#fff' }));
+  const toggle = (code, on) => {
+    if (code === stop.code) return;
+    if (on) chosen.add(code); else chosen.delete(code);
+    $(`[data-pick="${code}"]`).checked = on;
+    color();
+  };
+  marks.forEach((mark, code) => mark.on('click', () => toggle(code, !chosen.has(code))));
+  $('#hubs').innerHTML = `<div class="list">${near.map(s => `<label class="item"><span>${he(s.name)}<span class="sub">${s.code}, ${Math.round(core.distance(s, stop))} м</span></span>
+    <input type="checkbox" class="tick" data-pick="${s.code}" ${chosen.has(s.code) ? 'checked' : ''} ${s.code === stop.code ? 'disabled' : ''}></label>`).join('')}</div>`;
+  $('#hubs').onchange = e => toggle(+e.target.dataset.pick, e.target.checked);
+  color();
+  if (near.length > 1) m.fitBounds(near.map(s => [s.lat, s.lon]), { padding: [25, 25], maxZoom: 17 });
+  $('#hsave').disabled = false;
+  $('#hsave').onclick = () => {
+    stop.hub = near.map(s => s.code).filter(c => chosen.has(c));
+    save('stops', state.stops);
+    closeSheet();
+    show();
+  };
+}
+
 async function showRide(d) {
   const facts = d.live
     ? `<p class="sub live">Место автобуса ${ago(d.live.at)}, примерно в ${clock(d.eta)} на остановке</p>
@@ -418,7 +500,7 @@ const actions = {
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const { tab, dir, add, edit, del, unstar, ride, act } = b.dataset;
+  const { tab, dir, add, edit, del, unstar, ride, act, hub, group } = b.dataset;
   if (tab) show(tab);
   else if (dir) { state.direction = dir; show(); }
   else if (add) editPlace(add);
@@ -429,7 +511,13 @@ document.addEventListener('click', e => {
   } else if (unstar) {
     if (confirm(`Удалить остановку ${unstar}?`)) { state.stops = state.stops.filter(s => s.code !== +unstar); save('stops', state.stops); show(); }
   } else if (ride) { const d = state.shown.get(ride); if (d) showRide(d); }
-  else if (act) actions[act]();
+  else if (hub) editHub(state.stops.find(s => s.code === +hub));
+  else if (group) {
+    const open = !state.open.has(group);
+    if (open) state.open.add(group); else state.open.delete(group);
+    if (group.endsWith('|all')) refresh();
+    else { b.setAttribute('aria-expanded', open); b.nextElementSibling.hidden = !open; }
+  } else if (act) actions[act]();
 });
 
 view.addEventListener('change', async e => {
@@ -456,3 +544,7 @@ addEventListener('online', () => { if (fills.length) refresh(); });
 show('now');
 if (state.useLocation) locate().then(() => { if (state.tab === 'now' && !sheet.open) show(); }).catch(() => {});
 navigator.serviceWorker?.register('sw.js');
+if (state.stops.some(s => !s.hub)) {
+  const had = stride.cachedStops().length;
+  stride.loadStops(Date.now()).then(() => { if (!had && state.tab === 'now' && !sheet.open) show(); }).catch(() => {});
+}

@@ -32,6 +32,12 @@ button { cursor: pointer; background: none; border: 0; }
 .mins { text-align: end; font-size: 34px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mins small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; color: var(--dim); }
 .mins.clock { font-size: 22px; } .mins.live { color: var(--live); }
+.row { row-gap: 2px; } .more { grid-column: 2 / -1; }
+.minis { display: flex; flex-wrap: wrap; gap: 5px; margin: 3px 0; }
+.mini { border: 1.5px solid var(--ink); border-radius: 6px; padding: 0 6px; font-size: 14px; font-weight: 700; }
+.next { display: inline-block; margin-inline-end: 10px; white-space: nowrap; } .next b { color: var(--ink); }
+.inner { background: var(--bg); border-top: 1px solid var(--line); padding-inline-start: 10px; } .inner + .row { border-top: 1px solid var(--line); }
+.tick { width: 24px; height: 24px; margin: 10px; flex: none; accent-color: var(--live); }
 .empty { padding: 18px 14px; color: var(--dim); }
 
 .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--line); border-radius: 12px; padding: 3px; }
