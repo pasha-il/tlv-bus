@@ -1,13 +1,33 @@
-{"skill": "0c962cd2.9a7c1461", "harness": "1.1", 
-  "name": "Мой автобус",
-  "prompt": "Виджет к приложению автобусов Тель-Авива: ближайшие автобусы на остановке рядом со мной, без рекламы. Крупные минуты, номер линии, сколько остановок до меня, честный возраст живых данных.",
-  "look": {"level": 3, "style": "Line plates", "idea": "which bus comes next at my stop", "hero": "minutes to the next bus beside its line plate", "archetype": "color-coded list", "palette": "pale gray, black plates with yellow numbers, green for live GPS", "type": "rounded"},
-  "hosts": ["open-bus-stride-api.hasadna.org.il"],
-  "location": true,
-  "settings": [],
-  "connector": null,
-  "updates": [
-    {"kind": "poll", "origin": "inferred", "minutes": 15},
-    {"kind": "clock", "origin": "inferred", "every": 5}
-  ]
+{
+ "skill": "0c962cd2.e4dff579",
+ "harness": "1.1",
+ "name": "Мой автобус",
+ "prompt": "Виджет к приложению автобусов Тель-Авива: ближайшие автобусы на остановке рядом со мной, без рекламы. Крупные минуты, номер линии, сколько остановок до меня, честный возраст живых данных.",
+ "look": {
+  "level": 3,
+  "style": "Line plates",
+  "idea": "which bus comes next at my stop",
+  "hero": "minutes to the next bus beside its line plate",
+  "archetype": "color-coded list",
+  "palette": "pale gray, black plates with yellow numbers, green for live GPS",
+  "type": "rounded"
+ },
+ "hosts": [
+  "open-bus-stride-api.hasadna.org.il"
+ ],
+ "location": true,
+ "settings": [],
+ "connector": null,
+ "updates": [
+  {
+   "kind": "poll",
+   "origin": "inferred",
+   "minutes": 15
+  },
+  {
+   "kind": "clock",
+   "origin": "inferred",
+   "every": 5
+  }
+ ]
 }
