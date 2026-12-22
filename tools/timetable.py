@@ -4,7 +4,7 @@
 import collections, csv, datetime as dt, io, json, multiprocessing as mp, os, re, subprocess, sys, tempfile, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BEFORE, AFTER = 16, 8          # сколько остановок до и после хранить: до — для GPS, после — для групп
+BEFORE, AFTER = 30, 8          # сколько остановок до и после хранить: до — для GPS, после — для групп
 
 def table(z, name):
     return csv.DictReader(io.TextIOWrapper(z.open(name + '.txt'), 'utf-8-sig'))

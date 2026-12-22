@@ -47,23 +47,22 @@ const snap = (pos, stops) => {
 };
 
 const short = name => (name ?? "").split("/")[0].replace(/-חולון$|-בת ים$|-רמת גן$|-תל אביב יפו$/, "").trim();
-// Автобусы вокруг остановки одним запросом. GPS — дополнение: сервер бывает медленным, и расписание от него не зависит.
-let live = null;
-const around = (at, now) => {
-  if (live && now - live.now >= 0 && now - live.now < MIN && metres(live.at, at) < 1500) return live.got;
+// Где сейчас автобусы этих линий. GPS — дополнение: сервер бывает медленным, и расписание от него не зависит.
+const LIVE_AT = new Map();
+const places = async (refs, now) => {
   if (now - storage.get("noLive", 0) < 10 * MIN) return null;
-  const q = { offset: 0, limit: 600, order_by: "recorded_at_time desc", recorded_at_time_from: iso(now - 20 * MIN), recorded_at_time_to: iso(now + MIN),
-    lat__greater_or_equal: (at[0] - 0.03).toFixed(3), lat__lower_or_equal: (at[0] + 0.03).toFixed(3), lon__greater_or_equal: (at[1] - 0.035).toFixed(3), lon__lower_or_equal: (at[1] + 0.035).toFixed(3) };
-  const got = get(API + "siri_vehicle_locations/list?" + Object.entries(q).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&"), "live").then(rows => {
-    const spots = new Map();
-    for (const r of rows) {
-      const key = r.siri_route__line_ref + "@" + Math.floor(Date.parse(r.siri_ride__scheduled_start_time) / MIN), at = Date.parse(r.recorded_at_time);
-      if (r.lat && r.lon && !(spots.get(key)?.at >= at)) spots.set(key, { at, lat: r.lat, lon: r.lon });
-    }
-    return spots;
-  }).catch(() => { storage.set("noLive", now); return null; });
-  live = { now, at, got };
-  return got;
+  const spots = new Map();
+  try {
+    await Promise.all(refs.map(async ref => {
+      let kept = LIVE_AT.get(ref);
+      if (!kept || now - kept.now < 0 || now - kept.now >= MIN) LIVE_AT.set(ref, kept = { now, rows: get(API + "siri_vehicle_locations/list?offset=0&limit=40&order_by=" + encodeURIComponent("recorded_at_time desc") + "&siri_routes__line_ref=" + ref + "&recorded_at_time_from=" + encodeURIComponent(iso(now - 20 * MIN)) + "&recorded_at_time_to=" + encodeURIComponent(iso(now + MIN)), "live") });
+      for (const r of await kept.rows) {
+        const key = ref + "@" + Math.floor(Date.parse(r.siri_ride__scheduled_start_time) / MIN), at = Date.parse(r.recorded_at_time);
+        if (r.lat && r.lon && !(spots.get(key)?.at >= at)) spots.set(key, { at, lat: r.lat, lon: r.lon });
+      }
+    }));
+  } catch (e) { storage.set("noLive", now); LIVE_AT.clear(); return null; }
+  return spots;
 };
 // Полночь по Израилю и день недели (0 — воскресенье).
 const DAY = new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -72,8 +71,8 @@ const today = now => {
   return { zero: Math.floor(now / MIN) - +p.hour * 60 - +p.minute, day: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday) };
 };
 
-async function buses(codes, at, now) {
-  const spotsLater = around(at, now), files = await Promise.all(codes.map(c => get(TIMES + c + ".json", "timetable"))), spots = await spotsLater;
+async function buses(codes, now) {
+  const files = await Promise.all(codes.map(c => get(TIMES + c + ".json", "timetable")));
   const { zero, day } = today(now), groups = [], once = new Map();
   files.forEach((file, k) => file.l.forEach(l => {
     const deps = [], stops = l.s.map(([lat, lon, off]) => ({ lat, lon, off }));
@@ -96,6 +95,7 @@ async function buses(codes, at, now) {
       if (!once.has(key)) once.set(key, { ...d, l, stops, g });   // рейс через две остановки места: берём ближнюю
     }
   }));
+  const soon = [...once.values()].filter(d => d.at > now - 10 * MIN).sort((a, b) => a.at - b.at), spots = await places([...new Set(soon.map(d => d.l.r))].slice(0, 6), now);
   const until = g => short(g.paths[0].filter(x => g.paths.every(p => meets(x, p))).pop()?.name), rows = [];
   for (const [key, d] of once) {
     const { l, g } = d, row = { g: groups.indexOf(g), line: l.n, to: g.many ? until(g) || short(l.t) : short(l.t), at: d.at, eta: d.at }, pos = spots?.get(key), from = d.at - d.run * MIN, scale = d.run / (l.s[l.i][2] || 1);
@@ -139,7 +139,7 @@ widget = {
     try { const here = await location.current({ maxAge: 120, precise: true }); at = [here.latitude, here.longitude]; } catch (e) { err = "Показан центр города"; }
     if (!err && !nearest(at).length) { at = CENTRE; err = "Показан центр города"; }
     if (!s.place || metres(at, s.place) > 250) { s.pick = 0; s.place = at; s.places = nearest(at); }
-    const codes = s.places[s.pick % s.places.length], got = await buses(codes, at, ctx.now);
+    const codes = s.places[s.pick % s.places.length], got = await buses(codes, ctx.now);
     Object.assign(s, { name: got.name ?? "Остановка " + codes[0], rows: got.rows, seen: got.seen, from: got.from, ok: ctx.now, err });
   },
   actions: {
