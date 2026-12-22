@@ -1,5 +1,5 @@
 // Клиент Open Bus Stride API: https://open-bus-stride-api.hasadna.org.il/docs
-import { MIN, canBoard, fillGaps, weekShift, toDeparture, toRides, bestLeg, distance, WALK_RADIUS } from './core.js';
+import { MIN, canBoard, isStation, fillGaps, weekShift, toDeparture, toRides, bestLeg, distance, WALK_RADIUS } from './core.js';
 import { load, save } from './store.js';
 
 const BASE = 'https://open-bus-stride-api.hasadna.org.il/';
@@ -28,7 +28,8 @@ export const list = (router, params) => slot(async () => {
   return res.json();
 });
 
-const toStop = r => ({ code: r.code, name: r.name, city: r.city, lat: r.lat, lon: r.lon });
+const stopName = (code, name) => isStation(code) ? `רק״ל ${name}` : name;
+const toStop = r => ({ code: r.code, name: stopName(r.code, r.name), city: r.city, lat: r.lat, lon: r.lon });
 
 /** Список остановок на дату; сразу после полуночи сегодняшнего ещё может не быть. */
 async function stopRows(params, now) {
@@ -47,18 +48,18 @@ export async function stopByCode(code, now) {
   return row ? toStop(row) : null;
 }
 
-const unpack = (city, rows) => rows.map(([code, name, lat, lon, id]) => ({ code, name, city, lat, lon, id }));
-let stopsMemo = null;
-export function cachedStops() {
-  stopsMemo ??= CITIES.flatMap(city => unpack(city, load(`stops:${city}`)?.rows ?? []));
-  return stopsMemo;
-}
+const unpack = (city, rows) => rows.map(([code, name, lat, lon, id]) => ({ code, name: stopName(code, name), city, lat, lon, id }));
+let stopsMemo = null, recordsMemo = null;
+/** Все записи. У одного номера их бывает две, например платформы станции רק״ל: для поиска рейсов нужны обе. */
+const records = () => recordsMemo ??= CITIES.flatMap(city => unpack(city, load(`stops:${city}`)?.rows ?? []));
+/** Остановки без повторов номера. */
+export const cachedStops = () => stopsMemo ??= [...new Map(records().toReversed().map(s => [s.code, s])).values()].reverse();
 
 async function loadCity(city, now) {
   const rows = await stopRows({ city, limit: 5000 }, now);
   if (!rows.length) return;
   save(`stops:${city}`, { at: now, rows: rows.map(r => [r.code, r.name, r.lat, r.lon, r.id]) });
-  stopsMemo = null;
+  stopsMemo = recordsMemo = null;
 }
 
 /** Остановки Гуш-Дана; коды постоянные, поэтому обновляем раз в две недели. */
@@ -180,8 +181,8 @@ export async function directLegs(a, b, now, onEarly = () => {}) {
   const saved = load(key, { legs: [], seen: {} });
   if (now - (saved.seen[slotName] ?? 0) < 14 * DAY) return saved.legs;
 
-  if (!cachedStops().some(s => distance(a, s) <= WALK_RADIUS)) await loadStops(now);
-  const nearA = () => cachedStops().filter(s => distance(a, s) <= WALK_RADIUS);
+  if (!records().some(s => distance(a, s) <= WALK_RADIUS)) await loadStops(now);
+  const nearA = () => records().filter(s => distance(a, s) <= WALK_RADIUS);
   const cities = [...new Set(nearA().map(s => s.city))];
   const codes = new Set(nearA().map(s => s.code));
   // Один запрос по id всех остановок втрое быстрее, чем по коду каждой, но id живут один день.

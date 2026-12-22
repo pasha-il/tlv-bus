@@ -26,6 +26,7 @@ button { cursor: pointer; background: none; border: 0; }
 .plate { background: var(--plate); color: var(--plate-ink); border-radius: 8px; padding: 5px 2px; text-align: center;
   font-weight: 700; font-size: 20px; white-space: nowrap; }
 .plate.long { font-size: 15px; padding: 8px 2px; }
+.plate.rail, .mini.rail, .busdot.rail { background: #c8102e; color: #fff; border-color: #c8102e; }
 .where { display: block; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub { display: block; color: var(--dim); font-size: 14px; }
 .sub.live { color: var(--live); }

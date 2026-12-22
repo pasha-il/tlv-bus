@@ -22,13 +22,25 @@ export function headsign(longName) {
 }
 
 /** Строка gtfs_ride_stops → отправление с остановки. */
+// ---------- רק״ל: красная линия, маршруты R1, R2 и R3 ----------
+
+const STATIONS = new Set([
+  20362, 20366, 20375, 20399, 20451, 20546, 20701, 20703, 20705, 20707, 20709, 20711,
+  20713, 20715, 20717, 20719, 20724, 35962, 35975, 35988, 36065, 36185, 36201, 36250,
+  36300, 36304, 36307, 36309, 36313, 36322, 36347, 36370, 36492, 36496,
+]);
+export const isStation = code => STATIONS.has(code);
+export const isRail = line => /^R\d$/.test(line);
+/** В данных поезда записаны просто как «1», «2», «3» и путаются с автобусами. */
+const lineName = row => (row.gtfs_route__agency_name === 'תבל' ? 'R' : '') + row.gtfs_route__route_short_name;
+
 export function toDeparture(row) {
   return {
     ride: row.gtfs_ride_id,
     stop: row.gtfs_stop__code,
     seq: row.stop_sequence,
     at: Date.parse(row.arrival_time),
-    line: row.gtfs_route__route_short_name,
+    line: lineName(row),
     ref: row.gtfs_route__line_ref,
     to: headsign(row.gtfs_route__route_long_name),
     by: row.gtfs_route__agency_name,
@@ -206,13 +218,18 @@ export function plural(n, one, few, many) {
 // ---------- остановки «в одном месте» и линии «едут так же» ----------
 
 export const HUB_RADIUS = 150;
+/** Станция רק״ל большая, входы разнесены: она считается тем же местом с большего расстояния. */
+export const STATION_RADIUS = 300;
 const SAME_STOP = 120;
 
 /** Все остановки вокруг выбранной, ближние первыми. Сама она всегда первая. */
 export function hub(stop, all, radius = HUB_RADIUS, max = 8) {
-  const near = all.filter(s => s.code !== stop.code && distance(s, stop) <= radius)
+  const near = all.filter(s => s.code !== stop.code && distance(s, stop) <= (isStation(s.code) ? Math.max(radius, STATION_RADIUS) : radius))
     .sort((a, b) => distance(a, stop) - distance(b, stop));
-  return [stop, ...near].slice(0, max);
+  // Станцию не вытесняют остановки, даже если их вокруг много.
+  const station = near.filter(s => isStation(s.code)).slice(0, max - 1);
+  const kept = new Set([...station, ...near.filter(s => !isStation(s.code)).slice(0, max - 1 - station.length)]);
+  return [stop, ...near.filter(s => kept.has(s))];
 }
 
 /** Рейс, который останавливается на нескольких остановках узла, оставляем на ближайшей к выбранной. */
@@ -252,7 +269,7 @@ export function groupLines(items, pathOf, { limit = Infinity, fits = () => true 
   const order = [...lines.values()].sort((a, b) => a.sample.line.localeCompare(b.sample.line, 'en', { numeric: true }) || a.sample.ref - b.sample.ref || a.sample.stop - b.sample.stop);
   const groups = [];
   for (const line of order) {
-    const group = groups.find(g => g.every(o => sameWay(o.path, line.path, limit) && fits(o.sample, line.sample)));
+    const group = groups.find(g => g.every(o => isRail(o.sample.line) === isRail(line.sample.line) && sameWay(o.path, line.path, limit) && fits(o.sample, line.sample)));
     if (group) group.push(line); else groups.push([line]);
   }
   return groups.map(g => {

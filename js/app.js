@@ -61,14 +61,17 @@ function minutes(d) {
   return `<span class="mins ${d.live ? 'live' : ''}">${d.live ? '≈' : ''}${m}<small>мин</small></span>`;
 }
 
+const plate = line => `<span class="plate ${line.length > 3 ? 'long' : ''} ${core.isRail(line) ? 'rail' : ''}">${esc(line)}</span>`;
+const placeOf = d => core.isStation(d.stop) ? `станция ${d.stop}` : `остановка ${d.stop}`;
+
 function row(d, liveFailed) {
   const key = `${d.ride}-${d.stop}-${d.seq}`;
   state.shown.set(key, d);
-  const at = !d.leg && d.hub ? `<span class="sub">остановка ${d.stop}</span>` : '';
+  const at = !d.leg && d.hub ? `<span class="sub">${placeOf(d)}</span>` : '';
   const trip = d.leg && `<span class="sub">выйти в ${clock(d.leave)}, на месте в ${clock(d.arrive)}</span>`;
   const where = d.leg ? he(d.leg.from.name) : he(d.to);
   return `<button class="row" data-ride="${key}">
-    <span class="plate ${d.line.length > 3 ? 'long' : ''}">${esc(d.line)}</span>
+    ${plate(d.line)}
     <span><span class="where" dir="rtl">${where}</span>${status(d, liveFailed)}</span>
     ${minutes(d)}${trip || at ? `<span class="more">${trip || ''}${at}</span>` : ''}</button>`;
 }
@@ -88,10 +91,10 @@ function groupRow(g, box, failed) {
   const next = several
     ? coming.map(x => `<span class="next"><b>${esc(x.line)}</b> через ${later(x)}</span>`).join('')
     : `через ${coming.map(later).join(', ')} мин`;
-  const others = several ? `<span class="minis">${g.lines.map(l => `<span class="mini">${esc(l)}</span>`).join('')}</span>` : '';
-  const trip = d.leg ? `<span class="sub">выйти в ${clock(d.leave)}, на месте в ${clock(d.arrive)}</span>` : d.hub ? `<span class="sub">остановка ${d.stop}</span>` : '';
+  const others = several ? `<span class="minis">${g.lines.map(l => `<span class="mini ${core.isRail(l) ? 'rail' : ''}">${esc(l)}</span>`).join('')}</span>` : '';
+  const trip = d.leg ? `<span class="sub">выйти в ${clock(d.leave)}, на месте в ${clock(d.arrive)}</span>` : d.hub ? `<span class="sub">${placeOf(d)}</span>` : '';
   return `<button class="row" data-group="${esc(id)}" aria-expanded="${open}">
-    <span class="plate ${d.line.length > 3 ? 'long' : ''}">${esc(d.line)}</span>
+    ${plate(d.line)}
     <span><span class="where" dir="rtl">${title}</span>${status(d, failed)}</span>
     ${minutes(d)}<span class="more">${others}${trip}<span class="sub">потом ${next}</span></span></button><div class="inner" ${open ? '' : 'hidden'}>${g.items.slice(0, 12).map(x => row(x, failed)).join('')}</div>`;
 }
@@ -102,9 +105,9 @@ const rows = (items, failed, empty) => `<div class="list">${items.length ? items
 const window90 = (items, now) => { const soon = items.filter(d => d.eta < now + 90 * MIN); return soon.length ? soon : items.slice(0, 5); };
 
 function groupList(groups, box, failed, empty) {
-  const all = state.open.has(`${box}|all`), few = all ? groups : groups.slice(0, 6);
+  const all = state.open.has(`${box}|all`), few = all ? groups : groups.filter((g, i) => i < 6 || core.isRail(g.items[0].line)), hidden = groups.length - few.length;
   return rows(few.map(g => groupRow(g, box, failed)), failed, empty)
-    + (groups.length > 6 ? `<button class="btn flat" data-group="${box}|all">${all ? 'Свернуть' : `Показать ещё ${groups.length - 6}`}</button>` : '');
+    + (all || hidden ? `<button class="btn flat" data-group="${box}|all">${all ? 'Свернуть' : `Показать ещё ${hidden}`}</button>` : '');
 }
 
 /** Дополняет отправления остановками рейса и GPS; без сети возвращает чистое расписание. */
@@ -170,7 +173,7 @@ async function fillStop(box, stop) {
       const path = stride.linePath(d.ref), at = path.findIndex(s => s.code === d.stop);
       return at < 0 ? [] : path.slice(at + 1);
     }, { limit: 8 });
-    return groupList(groups, id, !t || t.failed, 'В ближайшие часы автобусов нет.');
+    return groupList(groups, id, !t || t.failed, 'В ближайшие часы рейсов нет.');
   });
   try {
     await loadDays(codes, boards => {
@@ -191,8 +194,8 @@ async function fillTrips(box, a, b) {
       const path = stride.linePath(d.ref), from = path.findIndex(s => s.code === d.stop);
       return path.slice(from + 1, path.findIndex((s, i) => i > from && s.code === d.leg.to.code) + 1);
     }, { fits: core.sameTrip });
-    return groupList(groups, 'trip', !t || t.failed, legs.length ? 'В ближайшие часы прямых автобусов нет.'
-      : 'Прямых автобусов сейчас нет. Маршрут с пересадкой открой в картах на вкладке «Маршрут».');
+    return groupList(groups, 'trip', !t || t.failed, legs.length ? 'В ближайшие часы прямых рейсов нет.'
+      : 'Прямых рейсов сейчас нет. Маршрут с пересадкой открой в картах на вкладке «Маршрут».');
   });
   let version = 0;
   const go = nextLegs => {
@@ -385,7 +388,7 @@ function addStop() {
       const button = document.createElement('div');
       button.innerHTML = option(s);
       button.querySelector('button').onclick = () => add(s);
-      L.circleMarker([s.lat, s.lon], { radius: 9, weight: 3, color: '#14201d', fillColor: '#ffd84a', fillOpacity: 1 })
+      L.circleMarker([s.lat, s.lon], { radius: 9, weight: 3, color: '#14201d', fillColor: core.isStation(s.code) ? '#c8102e' : '#ffd84a', fillOpacity: 1 })
         .bindPopup(button).addTo(markers);
     }
   };
@@ -428,7 +431,7 @@ function addStop() {
 
 /** Какие остановки считать одним местом. */
 async function editHub(stop) {
-  openSheet(he(stop.name), `<p class="dim">Отметь остановки, которые для тебя одно место. Их автобусы будут в одном списке.</p>
+  openSheet(he(stop.name), `<p class="dim">Отметь остановки, которые для тебя одно место. Их автобусы и поезда будут в одном списке.</p>
     <div class="map" style="height:34dvh"><div id="map"></div></div><div id="hubs"><p class="dim">Загружаю остановки…</p></div>
     <div class="btns"><button class="btn main" id="hsave" disabled>Сохранить</button></div>`);
   const m = makeMap(stop, 17);
@@ -460,9 +463,9 @@ async function editHub(stop) {
 
 async function showRide(d) {
   const facts = d.live
-    ? `<p class="sub live">Место автобуса ${ago(d.live.at)}, примерно в ${clock(d.eta)} на остановке</p>
+    ? `<p class="sub live">${core.isRail(d.line) ? 'Место поезда' : 'Место автобуса'} ${ago(d.live.at)}, примерно в ${clock(d.eta)} на остановке</p>
        <p class="dim">${planNote(d)} Прогноз приблизительный: данные приходят с задержкой.</p>`
-    : `<p class="dim">${planNote(d)} Места автобуса нет.</p>`;
+    : `<p class="dim">${planNote(d)} GPS нет.</p>`;
   openSheet(`${esc(d.line)} → ${he(d.to)}`, `${facts}<div class="map"><div id="map"></div></div>`);
   const m = makeMap(d.live ?? TEL_AVIV, 14);
   let stops;
@@ -474,7 +477,7 @@ async function showRide(d) {
     L.circleMarker([s.lat, s.lon], { radius: mine || end ? 10 : 4, weight: 3, color: '#14201d', fillColor: mine ? '#0a7a50' : end ? '#c2241c' : '#fff', fillOpacity: 1 })
       .bindTooltip(`${he(s.name)} ${clock(s.at)}`).addTo(m);
   }
-  if (d.live) L.marker([d.live.lat, d.live.lon], { zIndexOffset: 1000, icon: L.divIcon({ className: 'busdot', html: esc(d.line), iconSize: [44, 28] }) }).addTo(m);
+  if (d.live) L.marker([d.live.lat, d.live.lon], { zIndexOffset: 1000, icon: L.divIcon({ className: `busdot ${core.isRail(d.line) ? 'rail' : ''}`, html: esc(d.line), iconSize: [44, 28] }) }).addTo(m);
   const target = stops.find(s => s.seq === d.seq);
   const focus = [[target.lat, target.lon]];
   if (d.live) focus.push([d.live.lat, d.live.lon]);

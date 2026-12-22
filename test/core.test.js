@@ -158,3 +158,20 @@ test('поездки объединяются только с близкой о�
   assert.ok(!C.sameTrip(p(32.02, 16), p(32.02, 30)));
   assert.ok(!C.sameTrip(p(32.02, 16), p(32.03, 16)));
 });
+
+test('поезд красной линии отличается от автобуса с тем же номером', () => {
+  const row = (agency, n) => ({ arrival_time: '2026-12-22T08:00:00Z', gtfs_route__route_short_name: n, gtfs_route__agency_name: agency, gtfs_route__route_long_name: 'א-ב<->ג-ד-10' });
+  assert.equal(C.toDeparture(row('תבל', '1')).line, 'R1');
+  assert.equal(C.toDeparture(row('דן', '1')).line, '1');
+});
+
+test('станция входит в место с 300 м и не вытесняется остановками', () => {
+  const s = (code, m) => ({ code, lat: 32 + m / 111_195, lon: 34.8 });
+  const all = [s(20705, 250), s(1, 0), ...[2, 3, 4, 5].map(i => s(i, i * 10)), s(6, 250)];
+  assert.deepEqual(C.hub(s(1, 0), all, 150, 4).map(x => x.code), [1, 2, 3, 20705]);
+});
+
+test('поезд и автобус по той же улице — разные группы', () => {
+  const paths = { 1: line(1, 0), 2: line(2, 30) };
+  assert.equal(C.groupLines([dep(1, 'R1', 11, 1), dep(2, '1', 21, 2)], d => paths[d.ref], { limit: 8 }).length, 2);
+});

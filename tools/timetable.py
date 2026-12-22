@@ -65,6 +65,8 @@ def main():
         if days: service[c['service_id']] = days
     trips = {t['trip_id']: (t['route_id'], service[t['service_id']]) for t in table(z, 'trips') if t['service_id'] in service}
     routes = {r['route_id']: r for r in table(z, 'routes')}
+    rail = {a['agency_id'] for a in table(z, 'agency') if a['agency_name'] == 'תבל'}     # красная линия רק״ל
+    stations = set(re.search(r'const RAIL = "([\d ]+)"', src).group(1).split())
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
         path = z.extract('stop_times.txt', tmp)
         size, n = os.path.getsize(path), os.cpu_count()
@@ -90,7 +92,7 @@ def main():
             same[' '.join(text)] += str(d)
         r = routes[route]
         to = re.sub(r'-\d[^-\s]*$', '', r['route_long_name'].split('<->')[-1])
-        files[stop].append({'r': int(route), 'n': r['route_short_name'], 't': to, 'i': me,
+        files[stop].append({'r': int(route), 'n': ('R' if r['agency_id'] in rail else '') + r['route_short_name'], 't': to, 'i': me,
             's': [[stops[x][2], stops[x][3], m] for x, m in zip(ids, off[key])], 'a': [stops[x][1] for x in ids[me + 1:]],
             'd': {days: text for text, days in same.items()}})
     out = f'{ROOT}/t'; os.makedirs(out, exist_ok=True)
@@ -100,7 +102,7 @@ def main():
     for code in codes:              # файл нужен каждой остановке: на 404 приложение не ставит виджет
         i, lines = byCode[code], [l for x in byCode[code] for l in files.get(x, [])]
         empty += not lines
-        data = {'g': start.isoformat(), 'n': stops[i[0]][1] if i else '', 'l': sorted(lines, key=lambda l: (l['r'], l['i']))}
+        data = {'g': start.isoformat(), 'n': ('רק״ל ' if code in stations else '') + stops[i[0]][1] if i else '', 'l': sorted(lines, key=lambda l: (l['r'], l['i']))}
         with open(f'{out}/{code}.json', 'w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
     print(len(codes), 'остановок, без рейсов', empty)
 
